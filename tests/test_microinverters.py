@@ -70,13 +70,19 @@ class TestParseMicroinverter:
         assert len(mi["channels"]) == 1
 
     def test_not_available_reads_as_none(self):
-        mi = parse_microinverter(_block(values={**_REAL, 82: 0xFFFF}))
-        assert mi["temperature"] is None
+        mi = parse_microinverter(_block(values={**_REAL, 80: 0xFFFF}))
+        assert mi["ac_voltage"] is None
 
     def test_temperature_below_zero(self):
         # -2.5 °C as a signed 16-bit value
         mi = parse_microinverter(_block(values={**_REAL, 82: 0x10000 - 25}))
         assert mi["temperature"] == pytest.approx(-2.5)
+
+    def test_temperature_just_below_zero(self):
+        # 0xFFFF is "not available" for unsigned values, but a real -0.1 °C
+        # here: seen at dawn between -0.2 and 0.0 °C on a real gateway
+        mi = parse_microinverter(_block(values={**_REAL, 82: 0xFFFF}))
+        assert mi["temperature"] == pytest.approx(-0.1)
 
     def test_temperature_not_available_at_night(self):
         # Seen on a real gateway: 0x7FFF all night, while the microinverter

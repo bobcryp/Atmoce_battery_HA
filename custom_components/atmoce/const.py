@@ -140,7 +140,8 @@ MI_CHANNELS = (
 )
 MI_NOT_AVAILABLE = 0xFFFF        # unused inputs read back as 65535
 # Signed values (temperature) read back as 0x7FFF at night, while the
-# microinverter is asleep (3276.7 °C once scaled).
+# microinverter is asleep (3276.7 °C once scaled). 0xFFFF is a real reading
+# for them: -0.1 °C.
 MI_NOT_AVAILABLE_I16 = 0x7FFF
 
 # REG_GRID_STATUS exists from this REG_PROTOCOL_VERSION on (V1.5)
