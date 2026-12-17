@@ -346,6 +346,11 @@
         "name": "Exporter au-dessus de"
       }
     },
+    "update": {
+      "firmware": {
+        "name": "Micrologiciel"
+      }
+    },
     "button": {
       "reset_gateway": {
         "name": "Redémarrer la passerelle"

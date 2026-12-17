@@ -68,6 +68,12 @@ from .const import (
     WEB_FIELD_WORK_MODEL,
     WEB_REFRESH_SECONDS,
 )
+from .firmware import (
+    PACKAGE_GATEWAY,
+    PACKAGE_MICROINVERTER,
+    build_offers,
+    candidate_campaigns,
+)
 from .modbus_client import AtmoceModbusClient
 
 
@@ -274,6 +280,11 @@ class AtmoceCoordinator(DataUpdateCoordinator):
         self._mi_last_success: float | None = None
         self._mi_pending: dict[tuple[str, int | None], float] = {}
 
+        # Firmware updates the cloud would offer, by (package type, installed
+        # version), and the station's country code; None until first checked
+        self.firmware_offers: dict[tuple[int, str], dict[str, str]] | None = None
+        self._country_code: str | None = None
+
         # Rolling consumption buffer for autonomy calculation
         self._consumption_history: list[float] = []
 
@@ -305,6 +316,11 @@ class AtmoceCoordinator(DataUpdateCoordinator):
     def has_battery(self) -> bool:
         """False for a gateway set up with zero batteries (solar only)."""
         return self.battery_count > 0
+
+    @property
+    def firmware_check_available(self) -> bool:
+        """Whether firmware updates can be looked up (web login set)."""
+        return bool(self._web_email and self._web_password)
 
     @property
     def soc_control_available(self) -> bool:
@@ -713,3 +729,44 @@ class AtmoceCoordinator(DataUpdateCoordinator):
         self._web_params[key] = value
         if self.data is not None:
             self.async_set_updated_data({**self.data, **self._web_params})
+
+    # ── Firmware updates (via web-portal login) ────────────────────────────────
+    def installed_firmware(self) -> dict[int, set[str]]:
+        """Installed versions by package type, as read over Modbus."""
+        installed: dict[int, set[str]] = {PACKAGE_GATEWAY: set(), PACKAGE_MICROINVERTER: set()}
+        if self.firmware_version not in ("", "unknown"):
+            installed[PACKAGE_GATEWAY].add(self.firmware_version)
+        installed[PACKAGE_MICROINVERTER].update(
+            mi["firmware"] for mi in self._mi_data if mi.get("firmware")
+        )
+        return installed
+
+    async def async_load_firmware_offers(self) -> None:
+        """Look up the firmware updates Atmoce would push to this installation.
+
+        Best-effort, like the SOC limits: a failure is logged and keeps the
+        last answer, so the update entities do not flap.
+        """
+        if not self.firmware_check_available:
+            return
+        try:
+            client = self._get_web_client()
+            station_id = await self._async_station_id()
+            if self._country_code is None:
+                self._country_code = await client.async_get_country_code(station_id)
+            campaigns = candidate_campaigns(
+                await client.async_list_upgrade_campaigns(), self.installed_firmware()
+            )
+            details = {
+                c["id"]: await client.async_get_upgrade_campaign(c["id"]) for c in campaigns
+            }
+        except Exception as exc:  # noqa: BLE001 - an unofficial API, never fatal
+            _LOGGER.warning("Could not check for Atmoce firmware updates: %s", exc)
+            return
+        self.firmware_offers = build_offers(
+            campaigns, details, station_id, self._country_code
+        )
+        _LOGGER.debug(
+            "Firmware offers (country %s): %s", self._country_code, self.firmware_offers
+        )
+        self.async_update_listeners()

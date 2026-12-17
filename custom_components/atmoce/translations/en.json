@@ -377,6 +377,11 @@
           "time_of_use": "Time of use"
         }
       }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
     }
   }
 }

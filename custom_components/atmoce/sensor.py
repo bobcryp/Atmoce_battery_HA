@@ -385,10 +385,7 @@ async def async_setup_entry(
         since via_device_id needs the registry id, not the identifiers.
         """
         if "id" not in gateway:
-            gateway["id"] = dr.async_get(hass).async_get_or_create(
-                config_entry_id=entry.entry_id,
-                identifiers={(DOMAIN, coordinator.serial_number)},
-            ).id
+            gateway["id"] = gateway_device_id(hass, entry, coordinator.serial_number)
         return gateway["id"]
 
     @callback
@@ -462,6 +459,35 @@ def _device_info(coordinator: AtmoceCoordinator) -> DeviceInfo:
         hw_version=str(coordinator.hw_version),
         configuration_url=f"http://{coordinator.config_entry.data['host']}",
     )
+
+
+def mi_device_info(
+    mi: dict[str, Any] | None, serial: str, gateway_device_id: str
+) -> DeviceInfo:
+    """Device info of one microinverter, shared by its sensors and update entity."""
+    mi = mi or {}
+    channels = mi.get("channel_count") or len(mi.get("channels", []))
+    return DeviceInfo(
+        identifiers={(DOMAIN, serial)},
+        name=f"Atmoce MI {serial}",
+        manufacturer="Atmoce",
+        model=f"Microinverter {channels}-in-1" if channels else "Microinverter",
+        serial_number=serial,
+        sw_version=mi.get("firmware") or None,
+        via_device_id=gateway_device_id,
+    )
+
+
+def gateway_device_id(hass: HomeAssistant, entry: ConfigEntry, serial: str) -> str:
+    """The gateway's device registry id, which each microinverter hangs off.
+
+    Looked up (or created, as the gateway entities would), since via_device_id
+    needs the registry id, not the identifiers.
+    """
+    return dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, serial)},
+    ).id
 
 
 # ── Microinverters ────────────────────────────────────────────────────────────
@@ -589,17 +615,7 @@ class AtmoceMicroinverterSensor(CoordinatorEntity[AtmoceCoordinator], SensorEnti
         else:
             self._attr_unique_id = f"{serial}_ch{channel + 1}_{description.key}"
             self._attr_translation_placeholders = {"channel": str(channel + 1)}
-        mi = self._mi or {}
-        channels = mi.get("channel_count") or len(mi.get("channels", []))
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, serial)},
-            name=f"Atmoce MI {serial}",
-            manufacturer="Atmoce",
-            model=f"Microinverter {channels}-in-1" if channels else "Microinverter",
-            serial_number=serial,
-            sw_version=mi.get("firmware") or None,
-            via_device_id=gateway_device_id,
-        )
+        self._attr_device_info = mi_device_info(self._mi, serial, gateway_device_id)
 
     @property
     def _mi(self) -> dict[str, Any] | None:

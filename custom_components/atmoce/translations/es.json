@@ -377,6 +377,11 @@
           "time_of_use": "Tiempo de uso (TOU)"
         }
       }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
     }
   }
 }

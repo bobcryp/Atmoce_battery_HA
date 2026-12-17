@@ -26,6 +26,13 @@ _LOGIN_URL        = f"{CLOUD_WEB_BASE_URL}/permission-auth/api/login"
 _STATION_LIST_URL = f"{CLOUD_WEB_BASE_URL}/energy-manage/multipleStation/getDropDownStationList"
 _SELECT_MODEL_URL = f"{CLOUD_WEB_BASE_URL}/energy-manage/web/storageModel/selectModel"
 _CHANGE_MODEL_URL = f"{CLOUD_WEB_BASE_URL}/energy-manage/web/storageModel/changeModel"
+# Firmware updates: the station's devices, every upgrade campaign and where
+# each one applies, and the country list that turns a name into its code.
+_UPGRADE_DEVICES_URL  = f"{CLOUD_WEB_BASE_URL}/energy-manage/upgrade/device/page"
+_CAMPAIGNS_URL        = f"{CLOUD_WEB_BASE_URL}/energy-manage/version/upgrade/task/page"
+_CAMPAIGN_DETAIL_URL  = f"{CLOUD_WEB_BASE_URL}/energy-manage/version/upgrade/task/detail"
+_COUNTRIES_URL        = f"{CLOUD_WEB_BASE_URL}/energy-manage/region/country/list"
+_PAGE_SIZE = 100
 
 # changeModel is a read-modify-write of the whole storageModel object, so every
 # field read has to go back. An earlier hardcoded list of nine covered barely
@@ -151,3 +158,52 @@ class AtmoceWebClient:
         )
         if not payload.get("success"):
             raise ValueError(f"changeModel failed: {payload.get('msg')}")
+
+    # ── Firmware updates ──────────────────────────────────────────────────────
+    async def _async_all_pages(self, url: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+        """Every row of a paged list (the portal nests it in data.data)."""
+        rows: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            payload = await self._async_post(
+                url, {**body, "pageIndex": page, "pageNum": page, "pageSize": _PAGE_SIZE}
+            )
+            if not payload.get("success"):
+                raise ValueError(f"{url.rsplit('/', 1)[-1]} failed: {payload.get('msg')}")
+            data = payload.get("data") or {}
+            rows.extend(data.get("data") or [])
+            if page >= (data.get("totalPage") or 1):
+                return rows
+            page += 1
+
+    async def async_get_country_code(self, station_id: int) -> str | None:
+        """The station's ISO 3166 numeric country code, e.g. "250" for France.
+
+        The upgrade device list gives the country by name only, so it is looked
+        up in the portal's own country list.
+        """
+        devices = await self._async_all_pages(_UPGRADE_DEVICES_URL, {"stationId": station_id})
+        names = {
+            d.get("country")
+            for d in devices
+            if d.get("stationId") == station_id and d.get("country")
+        }
+        if not names:
+            return None
+        payload = await self._async_post(_COUNTRIES_URL, {})
+        countries = (payload.get("data") or {}).get("list") or []
+        for country in countries:
+            if names & {country.get("name"), country.get("abbr")}:
+                return country.get("code")
+        return None
+
+    async def async_list_upgrade_campaigns(self) -> list[dict[str, Any]]:
+        """Every firmware upgrade campaign the portal lists."""
+        return await self._async_all_pages(_CAMPAIGNS_URL, {})
+
+    async def async_get_upgrade_campaign(self, campaign_id: int) -> dict[str, Any]:
+        """One campaign in detail, with the ranges it applies to."""
+        payload = await self._async_post(_CAMPAIGN_DETAIL_URL, {"id": campaign_id})
+        if not payload.get("success"):
+            raise ValueError(f"Campaign {campaign_id} failed: {payload.get('msg')}")
+        return payload.get("data") or {}
